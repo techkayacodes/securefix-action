@@ -794,6 +794,30 @@ const setDestOutputs = async (data: Data, destRepo: string): Promise<void> => {
   );
 };
 
+/**
+ * Fetches the client workflow run's head branch and verifies that it wasn't
+ * resolved through a rename redirect and that it's protected.
+ */
+export const getProtectedClientBranch = async (
+  octokit: Octokit,
+  params: { owner: string; repo: string; branch: string },
+): Promise<{ name: string; protected: boolean; commit: { sha: string } }> => {
+  const { data: branch } = await octokit.rest.repos.getBranch({
+    owner: params.owner,
+    repo: params.repo,
+    branch: params.branch,
+  });
+  if (branch.name !== params.branch) {
+    throw new Error(
+      `the workflow run head branch ${params.branch} resolved to a different branch ${branch.name}`,
+    );
+  }
+  if (!branch.protected) {
+    throw new Error("the workflow run head branch must be protected");
+  }
+  return branch;
+};
+
 export const validateRepository = async (data: Data): Promise<Output> => {
   const inputs = data.inputs;
   const outputs = data.outputs;
@@ -845,14 +869,11 @@ export const validateRepository = async (data: Data): Promise<Output> => {
   }
 
   // If pushed repository and branch are specified, the workflow run branch must be protected.
-  const { data: branch } = await clientOctokit.rest.repos.getBranch({
+  const branch = await getProtectedClientBranch(clientOctokit, {
     owner: clientOwner,
     repo: clientRepoName,
     branch: data.branch,
   });
-  if (!branch.protected) {
-    throw new Error("the workflow run head branch must be protected");
-  }
   const baseSHA = await validateClientHead(clientOctokit, {
     clientRepo,
     destRepo,

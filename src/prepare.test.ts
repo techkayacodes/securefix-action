@@ -33,6 +33,7 @@ import {
   validateFirstParent,
   validateRecentHeadSHA,
   validateClientHead,
+  getProtectedClientBranch,
   type Comparison,
 } from "./prepare";
 
@@ -814,6 +815,77 @@ describe("validateClientHead", () => {
         runSHA: "tip",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("getProtectedClientBranch", () => {
+  const newBranchOctokit = (branch: {
+    name: string;
+    protected: boolean;
+    commit: { sha: string };
+  }) => {
+    const getBranch = vi.fn(async () => ({ data: branch }));
+    return {
+      getBranch,
+      octokit: {
+        rest: {
+          repos: { getBranch },
+        },
+      } as unknown as Octokit,
+    };
+  };
+
+  it("returns the branch when its name matches and it is protected", async () => {
+    const expected = {
+      name: "main",
+      protected: true,
+      commit: { sha: "abc123" },
+    };
+    const { getBranch, octokit } = newBranchOctokit(expected);
+    expect(
+      await getProtectedClientBranch(octokit, {
+        owner: "owner",
+        repo: "repo",
+        branch: "main",
+      }),
+    ).toEqual(expected);
+    expect(getBranch).toHaveBeenCalledWith({
+      owner: "owner",
+      repo: "repo",
+      branch: "main",
+    });
+  });
+
+  it("rejects a branch resolved through a rename redirect even if the target is protected", async () => {
+    const { octokit } = newBranchOctokit({
+      name: "main",
+      protected: true,
+      commit: { sha: "abc123" },
+    });
+    await expect(
+      getProtectedClientBranch(octokit, {
+        owner: "owner",
+        repo: "repo",
+        branch: "foo",
+      }),
+    ).rejects.toThrow(
+      "the workflow run head branch foo resolved to a different branch main",
+    );
+  });
+
+  it("rejects an unprotected branch whose name matches", async () => {
+    const { octokit } = newBranchOctokit({
+      name: "feature",
+      protected: false,
+      commit: { sha: "abc123" },
+    });
+    await expect(
+      getProtectedClientBranch(octokit, {
+        owner: "owner",
+        repo: "repo",
+        branch: "feature",
+      }),
+    ).rejects.toThrow("the workflow run head branch must be protected");
   });
 });
 
